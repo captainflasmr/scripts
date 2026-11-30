@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# melpazoid - run riscy/melpazoid against the emeld checkout.
+#
+# Usage:
+#   melpazoid                 # check the emeld checkout
+#   melpazoid DIR             # check another emeld checkout
+#   melpazoid --update        # update melpazoid itself first
+#   melpazoid --license       # other melpazoid options are passed through
+#
+# Environment:
+#   MELPAZOID_HOME         install directory (default: ~/.local/share/melpazoid)
+#   MELPAZOID_LOCAL_REPO   package checkout to test
+#   MELPAZOID_RECIPE       MELPA recipe (default: the emeld recipe)
+#   DOCKER                 container engine (default: docker, else podman)
+#
+# The first run builds melpazoid's Docker image (with Emacs 31.1), which
+# takes several minutes.  Later runs reuse the image.
+
+set -euo pipefail
+
+readonly MELPAZOID_URL="https://github.com/riscy/melpazoid.git"
+readonly DEFAULT_REPO="$HOME/.emacs.d/offline-packages/local-packages/emeld"
+readonly DEFAULT_RECIPE='(emeld :fetcher github :repo "captainflasmr/emeld")'
+readonly MELPAZOID_DIR="${MELPAZOID_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/melpazoid}"
+
+update=0
+if [[ ${1:-} == "--update" ]]; then
+    update=1
+    shift
+fi
+
+# ---- dependencies ----------------------------------------------------
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "melpazoid: python3 is required" >&2
+    exit 1
+fi
+if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'; then
+    echo "melpazoid: Python 3.10+ is required (found $(python3 --version 2>&1))" >&2
+    exit 1
+fi
+if ! command -v git >/dev/null 2>&1; then
+    echo "melpazoid: git is required" >&2
+    exit 1
+fi
+if ! command -v docker >/dev/null 2>&1 && ! command -v podman >/dev/null 2>&1; then
+    echo "melpazoid: Docker or Podman is required" >&2
+    exit 1
+fi
+if ! command -v docker >/dev/null 2>&1; then
+    export DOCKER=podman
+fi
+
+# ---- install/update melpazoid ----------------------------------------
+if [[ ! -f "$MELPAZOID_DIR/melpazoid/melpazoid.py" ]]; then
+    if [[ -e "$MELPAZOID_DIR" && ! -d "$MELPAZOID_DIR/.git" ]]; then
+        echo "melpazoid: $MELPAZOID_DIR exists but is not a git checkout" >&2
+        exit 1
+    fi
+    echo "melpazoid: installing into $MELPAZOID_DIR ..." >&2
+    mkdir -p "$(dirname "$MELPAZOID_DIR")"
+    git clone --depth 1 "$MELPAZOID_URL" "$MELPAZOID_DIR"
+elif (( update )); then
+    echo "melpazoid: updating $MELPAZOID_DIR ..." >&2
+    git -C "$MELPAZOID_DIR" pull --ff-only
+fi
+
+# ---- locate the package checkout -------------------------------------
+repo="${MELPAZOID_LOCAL_REPO:-}"
+if [[ $# -gt 0 && -d $1 ]]; then
+    repo="$1"
+    shift
+fi
+if [[ -z $repo ]]; then
+    if [[ -f $PWD/emeld.el ]]; then
+        repo="$PWD"
+    elif [[ -f $DEFAULT_REPO/emeld.el ]]; then
+        repo="$DEFAULT_REPO"
+    fi
+fi
+if [[ -z $repo || ! -f $repo/emeld.el ]]; then
+    echo "melpazoid: run from the emeld checkout, pass its directory, or set MELPAZOID_LOCAL_REPO" >&2
+    exit 1
+fi
+export LOCAL_REPO="$(cd "$repo" && pwd)"
+export RECIPE="${MELPAZOID_RECIPE:-$DEFAULT_RECIPE}"
+
+# melpazoid writes _requirements.el and pkg/ relative to its own checkout,
+# so it must run from there.
+cd "$MELPAZOID_DIR"
+
+# melpazoid exits 0 even when its own checks (package-lint warnings, checkdoc,
+# check-declare, ...) report problems, so capture its report and summarize it.
+show_verdict=1
+for arg in "$@"; do
+    case $arg in
+        -h|--help) show_verdict=0 ;;
+    esac
+done
+
+report="$(mktemp "${TMPDIR:-/tmp}/melpazoid-report.XXXXXX")"
+trap 'rm -f "$report"' EXIT
+
+set +e
+python3 "$MELPAZOID_DIR/melpazoid/melpazoid.py" "$@" 2>&1 | tee "$report"
+rc=${PIPESTATUS[0]}
+set -e
+
+(( show_verdict )) || exit "$rc"
+
+# "Package and license" and "Physical layout" are informational; any other
+# "━ ..." section is a check that found something.  Byte-compile warnings are
+# printed outside those sections, so look for them separately.
+issues=0
+(( rc == 0 )) || issues=1
+if [[ -n "$(grep -E '^━ ' "$report" \
+              | grep -vE '^━ (Package and license|Physical layout \(reference\)):' \
+              || true)" ]]; then
+    issues=1
+fi
+if grep -qE ':Warning: |:Warn: |:Error: |Warning \(check-declare\):' "$report"; then
+    issues=1
+fi
+
+if (( rc != 0 )); then
+    echo "melpazoid: FAILED (exit $rc)" >&2
+    exit "$rc"
+elif (( issues )); then
+    echo "melpazoid: issues found (see the sections above)" >&2
+    exit 1
+else
+    echo "melpazoid: no issues found"
+    exit 0
+fi
