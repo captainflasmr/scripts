@@ -9,12 +9,16 @@
 # installed on this machine but leave it out of the rebuilt set.
 alefragnani.bookmarks@14.1.1
 kshartman.emacs-unified@1.3.1
-ms-azuretools.vscode-containers@2.5.0
-realdestroyer.org-vscode@2.4.0
-redhat.java@1.55.0
-vscjava.vscode-gradle@3.18.0
-vscjava.vscode-java-debug@0.59.0
-vscjava.vscode-java-dependency@0.27.6
-vscjava.vscode-java-pack@0.31.1
-vscjava.vscode-java-test@0.46.0
-vscjava.vscode-maven@0.45.3
+ms-azuretools.vscode-containers@2.5.3
+ms-python.debugpy@2026.6.0
+ms-python.python@2026.10.0
+ms-python.vscode-pylance@2026.4.1
+ms-python.vscode-python-envs@1.44.0
+realdestroyer.org-vscode@2.4.3
+redhat.java@1.58.0
+vscjava.vscode-gradle@3.19.0
+vscjava.vscode-java-debug@0.60.0
+vscjava.vscode-java-dependency@0.27.7
+vscjava.vscode-java-pack@0.31.2
+vscjava.vscode-java-test@0.47.0
+vscjava.vscode-maven@0.46.0
