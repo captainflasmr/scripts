@@ -7,7 +7,7 @@
 #
 # Comment a line out as "# publisher.extension@version" to keep the extension
 # installed on this machine but leave it out of the rebuilt set.
-alefragnani.bookmarks@14.1.1
+alefragnani.bookmarks@14.2.0
 bufbuild.vscode-buf@0.8.19
 dracula-theme.theme-dracula@2.25.1
 evondev.dracula-high-contrast@0.2.89
