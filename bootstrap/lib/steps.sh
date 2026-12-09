@@ -212,14 +212,14 @@ step_keyring_empty() {
     info "keyrings deleted; default keyring will be recreated with an empty password (no unlock prompt)"
 }
 
-# --- Kiwix offline Wikipedia ----------------------------------------------
+# --- Kiwix offline reference ----------------------------------------------
 # The ZIM is ~49 GiB, so it is deliberately not part of the USB payload.
 # This step installs a stable systemd user service plus a wrapper that serves
-# the newest ~/zim/wikipedia_en_all_nopic_*.zim, and enables it when a ZIM is
+# every readable *.zim in ~/zim, and enables it when at least one ZIM is
 # already present. If no ZIM exists yet, the unit is written but left
 # disabled until the user downloads one and enables it manually.
 step_kiwix() {
-    section "Kiwix offline Wikipedia"
+    section "Kiwix offline reference"
 
     local serve_bin
     serve_bin=$(command -v kiwix-serve 2>/dev/null || true)
@@ -245,7 +245,7 @@ step_kiwix() {
     mkdir -p "$unit_dir"
     cat > "$unit" <<'EOF'
 [Unit]
-Description=Kiwix offline Wikipedia server
+Description=Kiwix offline reference server
 Documentation=https://kiwix.org
 StartLimitIntervalSec=60
 StartLimitBurst=3
@@ -261,17 +261,16 @@ WantedBy=default.target
 EOF
     info "wrote $unit"
 
-    local zim
-    zim=$(find "$HOME/zim" -maxdepth 1 -type f \
-                -name 'wikipedia_en_all_nopic_*.zim' -printf '%T@ %p\n' 2>/dev/null \
-          | sort -nr | head -n1 | cut -d' ' -f2-)
-    if [[ -z $zim ]]; then
-        warn "no wikipedia_en_all_nopic_*.zim in $HOME/zim"
-        warn "unit installed but not enabled; download the ZIM, then run:"
+    local zim_count
+    zim_count=$(find "$HOME/zim" -maxdepth 1 -type f -name '*.zim' -readable 2>/dev/null \
+                | wc -l)
+    if (( zim_count == 0 )); then
+        warn "no readable *.zim files in $HOME/zim"
+        warn "unit installed but not enabled; download one or more ZIMs, then run:"
         warn "  systemctl --user enable --now kiwix-serve"
         return 0
     fi
-    info "ZIM: $zim"
+    info "serving $zim_count ZIM file(s) from $HOME/zim"
 
     # Enable offline (works even if the user manager is not running yet),
     # then reload/start if a user systemd manager is available.

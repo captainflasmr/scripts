@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# kiwix-serve-start — serve the newest downloaded Wikipedia all-nopic ZIM.
+# kiwix-serve-start — serve the ZIM files in ~/zim.
 #
 # Installed by the bootstrap step_kiwix to ~/.local/bin and run by the
-# kiwix-serve systemd user service. Override defaults with environment
-# variables if needed:
-#   KIWIX_ZIM_DIR  directory containing wikipedia_en_all_nopic_*.zim
-#   KIWIX_ZIM      explicit ZIM path (skips the newest-file search)
+# kiwix-serve systemd user service. By default every *.zim in the ZIM
+# directory is served, so several sources can be searched together.
+# Override defaults with environment variables if needed:
+#   KIWIX_ZIM_DIR  directory containing *.zim files (default ~/zim)
+#   KIWIX_ZIM      colon-separated explicit ZIM paths (skips the scan)
 #   KIWIX_SERVE    explicit kiwix-serve binary
 #   KIWIX_PORT     HTTP port (default 8080)
 #   KIWIX_ADDRESS  bind address (default 127.0.0.1)
@@ -13,15 +14,26 @@
 set -euo pipefail
 
 zim_dir="${KIWIX_ZIM_DIR:-$HOME/zim}"
-zim="${KIWIX_ZIM:-}"
-if [[ -z $zim ]]; then
-    zim=$(find "$zim_dir" -maxdepth 1 -type f \
-                -name 'wikipedia_en_all_nopic_*.zim' -printf '%T@ %p\n' 2>/dev/null \
-          | sort -nr | head -n1 | cut -d' ' -f2-)
+zims=()
+if [[ -n ${KIWIX_ZIM:-} ]]; then
+    IFS=':' read -r -a zims <<< "$KIWIX_ZIM"
+else
+    while IFS= read -r -d '' zim; do
+        zims+=("$zim")
+    done < <(find "$zim_dir" -maxdepth 1 -type f -name '*.zim' -print0 2>/dev/null \
+             | sort -z)
 fi
-if [[ -z $zim || ! -r $zim ]]; then
-    echo "kiwix-serve-start: no readable Wikipedia ZIM in $zim_dir" >&2
-    echo "Download one from https://library.kiwix.org into $zim_dir" >&2
+
+readable=()
+for zim in "${zims[@]}"; do
+    if [[ -n $zim && -r $zim ]]; then
+        readable+=("$zim")
+    fi
+done
+
+if ((${#readable[@]} == 0)); then
+    echo "kiwix-serve-start: no readable ZIM files in $zim_dir" >&2
+    echo "Download one or more from https://library.kiwix.org into $zim_dir" >&2
     exit 1
 fi
 
@@ -40,4 +52,4 @@ if [[ -z $serve ]]; then
 fi
 
 exec "$serve" --port "${KIWIX_PORT:-8080}" \
-              --address "${KIWIX_ADDRESS:-127.0.0.1}" "$zim"
+              --address "${KIWIX_ADDRESS:-127.0.0.1}" "${readable[@]}"

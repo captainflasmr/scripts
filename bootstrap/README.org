@@ -26,7 +26,7 @@ On the stick (after =refresh-usb.sh=):
 ├── lib/                  common.sh, pkg.sh, steps.sh, payload.sh,
 │                         home-include.txt, home-exclude.txt (shared lists),
 │                         kbd-backlight (Dell keyboard-backlight helper),
-│                         kiwix-serve-start (offline Wikipedia wrapper)
+│                         kiwix-serve-start (offline reference wrapper)
 ├── packages/             arch-pacman / arch-aur / mint-apt / flatpak /
 │                         arch-remove / vscode-extensions
 ├── home/                 curated dotfiles + bin + .config
@@ -87,7 +87,7 @@ Add =--check= to setup-ventoy.sh to run the f3probe flash verification (opt-in).
    #+end_src
 3. Enter the gpg passphrase when prompted (for secrets).
 
-Order of operations: detect distro → system update → install packages (pacman+AUR / apt) → flatpaks → VS Code extensions → restore home → restore secrets → restore data → default shell (fish) → user groups → Kiwix offline Wikipedia service → optional NAS-mount cron → optional Samsung backlight GRUB fix → optional Dell keyboard-backlight timeout fix.
+Order of operations: detect distro → system update → install packages (pacman+AUR / apt) → flatpaks → VS Code extensions → restore home → restore secrets → restore data → default shell (fish) → user groups → Kiwix offline reference service → optional NAS-mount cron → optional Samsung backlight GRUB fix → optional Dell keyboard-backlight timeout fix.
 
 ** Useful flags
 | =--yes=           | assume yes to prompts               |
@@ -141,15 +141,18 @@ Every sync path reads the same definitions in =lib/=, so nothing drifts:
 - *VS Code extensions*: =packages/vscode-extensions.txt= is generated — run =vscode-extensions refresh=, or let =do_backup= refresh it before every push. =install.sh= reinstalls the pinned set from the Marketplace and falls back to the latest release if a pin has been withdrawn. Extension *binaries* are never backed up: the =~/.vscode/extensions= tree is ~350 MB, platform-specific, and full of obsolete versions. Comment a line out (=# publisher.ext@1.2.3=) to keep an extension here but leave it out of the rebuilt set.
 - *What gets backed up / restored*: see "single source of truth" above.
 
-* Kiwix offline Wikipedia
+* Kiwix offline reference
 
-The bootstrap installs =kiwix-tools= from the Arch and Mint package lists and installs a systemd user service that serves the newest downloaded English Wikipedia all-nopic ZIM on =127.0.0.1:8080=. This is the backend for Ollama Buddy's =wikipedia_search= tool.
+The bootstrap installs =kiwix-tools= from the Arch and Mint package lists and installs a systemd user service that serves every readable =*.zim= in =~/zim= on =127.0.0.1:8080=. This is the backend for Ollama Buddy's =wikipedia_search= and =reference_search= tools.
 
-The ZIM itself is *not* on the USB stick: =wikipedia_en_all_nopic= is about 49 GiB, far larger than the payload. Download it once into =~/zim= — the service picks up the newest =wikipedia_en_all_nopic_*.zim= automatically:
+The ZIMs themselves are *not* on the USB stick: =wikipedia_en_all_nopic= alone is about 49 GiB, far larger than the payload. Download Wikipedia once into =~/zim=; the service picks up every ZIM in that directory automatically, so developer documentation (DevDocs, MDN, ArchWiki, ManKier) and Stack Exchange Q&A can be dropped alongside it. Multi-book search requires the same language in each ZIM, so keep an English set together:
 
 #+begin_src bash
 mkdir -p ~/zim
 wget -c -P ~/zim https://download.kiwix.org/zim/wikipedia/wikipedia_en_all_nopic_YYYY-MM.zim
+# Optional smaller sources:
+wget -c -P ~/zim https://download.kiwix.org/zim/devdocs/devdocs_en_python_YYYY-MM.zim
+wget -c -P ~/zim https://download.kiwix.org/zim/stack_exchange/unix.stackexchange.com_en_all_YYYY-MM.zim
 systemctl --user enable --now kiwix-serve
 #+end_src
 
@@ -157,12 +160,12 @@ The step writes:
 
 | Path                                              | Purpose                                                        |
 |---------------------------------------------------+----------------------------------------------------------------|
-| =~/.local/bin/kiwix-serve-start=                  | wrapper: serves the newest ZIM on =127.0.0.1:8080=              |
+| =~/.local/bin/kiwix-serve-start=                  | wrapper: serves every =*.zim= in =~/zim= on =127.0.0.1:8080=    |
 | =~/.config/systemd/user/kiwix-serve.service=      | user service, =WantedBy=default.target= (starts at login)       |
 
-If a ZIM is already present at install time the service is enabled and started immediately; otherwise the unit is installed but left disabled until the download and =enable --now= above. Port and bind address can be overridden with =KIWIX_PORT= and =KIWIX_ADDRESS=.
+If at least one readable ZIM is present at install time the service is enabled and started immediately; otherwise the unit is installed but left disabled until the download and =enable --now= above. Port and bind address can be overridden with =KIWIX_PORT= and =KIWIX_ADDRESS=. To serve an explicit colon-separated set instead of scanning the directory, set =KIWIX_ZIM= in a systemd drop-in.
 
-Manage it with =systemctl --user status kiwix-serve=, =restart=, or =stop=; logs are in =journalctl --user -u kiwix-serve -f=. Updating Wikipedia is just replacing the ZIM in =~/zim= and restarting the service — the date in the filename does not need to be edited into the unit. Re-running the installer's =--step step_kiwix= refreshes the wrapper and unit from =lib/kiwix-serve-start=.
+Manage it with =systemctl --user status kiwix-serve=, =restart=, or =stop=; logs are in =journalctl --user -u kiwix-serve -f=. Adding or updating a ZIM is just putting the file in =~/zim= and restarting the service — filenames do not need to be edited into the unit. Re-running the installer's =--step step_kiwix= refreshes the wrapper and unit from =lib/kiwix-serve-start=.
 
 * Notes / caveats
 
