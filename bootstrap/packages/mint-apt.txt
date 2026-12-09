@@ -80,6 +80,7 @@ inkscape
 k3b
 kdenlive
 keepassxc
+kiwix-tools
 kitty
 krita
 libreoffice

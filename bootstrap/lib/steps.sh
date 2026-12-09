@@ -212,6 +212,80 @@ step_keyring_empty() {
     info "keyrings deleted; default keyring will be recreated with an empty password (no unlock prompt)"
 }
 
+# --- Kiwix offline Wikipedia ----------------------------------------------
+# The ZIM is ~49 GiB, so it is deliberately not part of the USB payload.
+# This step installs a stable systemd user service plus a wrapper that serves
+# the newest ~/zim/wikipedia_en_all_nopic_*.zim, and enables it when a ZIM is
+# already present. If no ZIM exists yet, the unit is written but left
+# disabled until the user downloads one and enables it manually.
+step_kiwix() {
+    section "Kiwix offline Wikipedia"
+
+    local serve_bin
+    serve_bin=$(command -v kiwix-serve 2>/dev/null || true)
+    if [[ -z $serve_bin && -x $HOME/.local/bin/kiwix-serve ]]; then
+        serve_bin="$HOME/.local/bin/kiwix-serve"
+    fi
+    if [[ -z $serve_bin ]]; then
+        warn "kiwix-serve not found (install 'kiwix-tools'); skipping Kiwix setup"
+        return 0
+    fi
+    info "kiwix-serve: $serve_bin"
+
+    local helper="$HOME/.local/bin/kiwix-serve-start"
+    local helper_src="$BOOTSTRAP_DIR/lib/kiwix-serve-start"
+    [[ -f $helper_src ]] || { warn "helper not found: $helper_src — skipping Kiwix setup"; return 0; }
+    mkdir -p "$(dirname "$helper")"
+    install -m 0755 "$helper_src" "$helper" \
+        || { warn "could not install $helper — skipping Kiwix setup"; return 0; }
+    info "installed $helper"
+
+    local unit_dir="$HOME/.config/systemd/user"
+    local unit="$unit_dir/kiwix-serve.service"
+    mkdir -p "$unit_dir"
+    cat > "$unit" <<'EOF'
+[Unit]
+Description=Kiwix offline Wikipedia server
+Documentation=https://kiwix.org
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/kiwix-serve-start
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+EOF
+    info "wrote $unit"
+
+    local zim
+    zim=$(find "$HOME/zim" -maxdepth 1 -type f \
+                -name 'wikipedia_en_all_nopic_*.zim' -printf '%T@ %p\n' 2>/dev/null \
+          | sort -nr | head -n1 | cut -d' ' -f2-)
+    if [[ -z $zim ]]; then
+        warn "no wikipedia_en_all_nopic_*.zim in $HOME/zim"
+        warn "unit installed but not enabled; download the ZIM, then run:"
+        warn "  systemctl --user enable --now kiwix-serve"
+        return 0
+    fi
+    info "ZIM: $zim"
+
+    # Enable offline (works even if the user manager is not running yet),
+    # then reload/start if a user systemd manager is available.
+    mkdir -p "$unit_dir/default.target.wants"
+    ln -sf ../kiwix-serve.service "$unit_dir/default.target.wants/kiwix-serve.service"
+    if systemctl --user daemon-reload 2>/dev/null; then
+        systemctl --user restart kiwix-serve.service 2>/dev/null \
+            || warn "could not start kiwix-serve now; it will start at next login"
+        info "enabled and started: kiwix-serve.service"
+    else
+        info "enabled for next login (no user systemd manager running)"
+    fi
+}
+
 # --- cron + NAS auto-mount on reboot --------------------------------------
 # Optional: only useful on machines that live on your LAN with the NAS.
 step_cron_nasmount() {

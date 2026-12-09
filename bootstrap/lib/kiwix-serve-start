@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# kiwix-serve-start — serve the newest downloaded Wikipedia all-nopic ZIM.
+#
+# Installed by the bootstrap step_kiwix to ~/.local/bin and run by the
+# kiwix-serve systemd user service. Override defaults with environment
+# variables if needed:
+#   KIWIX_ZIM_DIR  directory containing wikipedia_en_all_nopic_*.zim
+#   KIWIX_ZIM      explicit ZIM path (skips the newest-file search)
+#   KIWIX_SERVE    explicit kiwix-serve binary
+#   KIWIX_PORT     HTTP port (default 8080)
+#   KIWIX_ADDRESS  bind address (default 127.0.0.1)
+
+set -euo pipefail
+
+zim_dir="${KIWIX_ZIM_DIR:-$HOME/zim}"
+zim="${KIWIX_ZIM:-}"
+if [[ -z $zim ]]; then
+    zim=$(find "$zim_dir" -maxdepth 1 -type f \
+                -name 'wikipedia_en_all_nopic_*.zim' -printf '%T@ %p\n' 2>/dev/null \
+          | sort -nr | head -n1 | cut -d' ' -f2-)
+fi
+if [[ -z $zim || ! -r $zim ]]; then
+    echo "kiwix-serve-start: no readable Wikipedia ZIM in $zim_dir" >&2
+    echo "Download one from https://library.kiwix.org into $zim_dir" >&2
+    exit 1
+fi
+
+serve="${KIWIX_SERVE:-}"
+if [[ -z $serve ]]; then
+    if [[ -x /usr/bin/kiwix-serve ]]; then
+        serve=/usr/bin/kiwix-serve
+    elif command -v kiwix-serve >/dev/null 2>&1; then
+        serve=$(command -v kiwix-serve)
+    elif [[ -x $HOME/.local/bin/kiwix-serve ]]; then
+        serve=$HOME/.local/bin/kiwix-serve
+    else
+        echo "kiwix-serve-start: kiwix-serve not found" >&2
+        exit 1
+    fi
+fi
+
+exec "$serve" --port "${KIWIX_PORT:-8080}" \
+              --address "${KIWIX_ADDRESS:-127.0.0.1}" "$zim"

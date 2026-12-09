@@ -71,6 +71,7 @@ k3b
 kdeconnect
 kdenlive
 keepassxc
+kiwix-tools
 kitty
 krita
 krita-plugin-gmic

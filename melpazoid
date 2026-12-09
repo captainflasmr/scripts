@@ -11,6 +11,8 @@
 #   MELPAZOID_HOME         install directory (default: ~/.local/share/melpazoid)
 #   MELPAZOID_LOCAL_REPO   package checkout to test
 #   MELPAZOID_RECIPE       MELPA recipe (default: the emeld recipe)
+#   EXIST_OK               true (default) skips the "new package" name check;
+#                          set to false when reviewing a package not on MELPA yet
 #   DOCKER                 container engine (default: docker, else podman)
 #
 # The first run builds melpazoid's Docker image (with Emacs 31.1), which
@@ -19,7 +21,7 @@
 set -euo pipefail
 
 readonly MELPAZOID_URL="https://github.com/riscy/melpazoid.git"
-readonly DEFAULT_REPO="$HOME/.emacs.d/offline-packages/local-packages/emeld"
+readonly DEFAULT_REPO="$HOME/source/repos/emeld"
 readonly DEFAULT_RECIPE='(emeld :fetcher github :repo "captainflasmr/emeld")'
 readonly MELPAZOID_DIR="${MELPAZOID_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/melpazoid}"
 
@@ -83,6 +85,8 @@ if [[ -z $repo || ! -f $repo/emeld.el ]]; then
 fi
 export LOCAL_REPO="$(cd "$repo" && pwd)"
 export RECIPE="${MELPAZOID_RECIPE:-$DEFAULT_RECIPE}"
+# emeld is now on MELPA, so the package name collision check is expected.
+export EXIST_OK="${EXIST_OK:-true}"
 
 # melpazoid writes _requirements.el and pkg/ relative to its own checkout,
 # so it must run from there.

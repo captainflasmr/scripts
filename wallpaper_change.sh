@@ -1,6 +1,6 @@
 #!/bin/bash
 
-wallpaper_dir="$HOME/wallpaper/wallpaper-gmic-textured-glass-hd"
+wallpaper_dir="$HOME/wallpaper/wallpaper-christmas"
 
 # Exclude the currently active wallpaper so two consecutive changes never pick
 # the same image. Fall back to the full list if it is the only file available.

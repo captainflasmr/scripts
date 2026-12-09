@@ -1,0 +1,363 @@
+#+TITLE: docpipe runbook
+#+SUBTITLE: photographed documents -> searchable text, fully local
+#+DATE: 2026-12-07
+#+STARTUP: showall
+#+OPTIONS: toc:2 num:nil
+
+This is the operating manual for =~/bin/docpipe=. Keep it open while you run the
+archive; every command below is copy-pasteable.
+
+* What it does
+
+Turns a folder of photos, scans and screenshots into one Markdown sidecar per
+page, then builds a hybrid (BM25 + vector) index over them. Originals are never
+modified. Every search hit carries the source image path so an answer can always
+be checked against the original.
+
+Nothing leaves the machine: the model tag is checked at startup and any tag
+containing =cloud= is refused.
+
+PDFs are decided *per page*, not per file: pages with a real text layer are
+extracted with =pdftotext= (seconds, exact, no model), while image-only pages are
+rendered at 200 DPI and sent through the vision model. A 175-page book with an
+image cover and a text body therefore costs seconds, not hours. PDFs above
+=pdf_max_pages= (200) print a warning rather than silently dropping pages.
+
+Duplicate detection is exact by default: files are grouped only when their
+sha256 matches. Near-identical image matching is opt-in (=--dedupe=) because
+similarity cannot tell "the same page photographed twice" from "two pages of a
+form that differ by one digit" -- at 16x16 those are pixel identical.
+
+Use =--exclude 'PATTERN'= (repeatable) to leave things out of the archive:
+
+#+BEGIN_SRC bash
+docpipe scan ~/Documents/archive --exclude 'TeenyTiny/*.pdf' --exclude 'Stuff/*'
+#+END_SRC
+
+* What is installed
+
+| Thing      | Location                                | Notes                        |
+|------------+-----------------------------------------+------------------------------|
+| Launcher   | =~/bin/docpipe=                         | on PATH, executable          |
+| Package    | =~/.local/share/docpipe/docpipe/=       | survives moving the repo     |
+| Vision     | =qwen2.5vl:3b= (3.2 GB)                 | local, fits in 7 GB RAM      |
+| Embeddings | =nomic-embed-text= (274 MB)             | local                        |
+| Runtime    | Ollama on =http://localhost:11434=      | must be running              |
+
+* Before you start                                          :checklist:
+
+- [ ] Ollama is running: =curl -s localhost:11434/api/version=
+- [ ] The model is present: =ollama list | grep qwen2.5vl=
+- [ ] The archive path is correct and readable
+- [ ] You have free disk: sidecars + tiles are roughly 1-3% of the archive size
+- [ ] *Close Firefox and Thunderbird*. They hold ~1.3 GB; with a 3.2 GB model
+      resident the machine swaps and paging dominates the runtime.
+- [ ] You can leave the machine awake for several hours
+
+* Step 1 - measure the job
+
+Do not guess the runtime.
+
+#+BEGIN_SRC bash
+docpipe plan ~/Documents/archive
+#+END_SRC
+
+Reports how many source files and image tiles it found, how many are already
+done, and an estimate. The first run has no measurements, so it assumes ~180s per
+image.
+
+* Step 2 - pilot 20 documents
+
+#+BEGIN_SRC bash
+docpipe run ~/Documents/archive --limit 20
+#+END_SRC
+
+=run= does scan -> transcribe -> index in one go and is safe to re-run.
+
+* Step 3 - check the pilot
+
+#+BEGIN_SRC bash
+docpipe stats  ~/Documents/archive
+docpipe review ~/Documents/archive
+#+END_SRC
+
+Read a couple of sidecars directly:
+
+#+BEGIN_SRC bash
+ls ~/Documents/archive/_docpipe/sidecars/
+sed -n '1,40p' ~/Documents/archive/_docpipe/sidecars/<some-doc>.md
+#+END_SRC
+
+Things to confirm before committing 50+ hours:
+
+1. The transcription reads correctly and reaches the bottom of the page.
+2. =confidence= is =high= or =medium= on most items.
+3. =doc_type= is roughly right (=receipt=, =statement=, =invoice=, ...).
+4. The measured =seconds_per_image= from =stats= is what you expect. Multiply by
+   the number of images and decide whether that is acceptable.
+
+If the sample is bad, stop and fix it now -- not on night three.
+
+* Step 4 - run the full archive overnight
+
+#+BEGIN_SRC bash
+nohup docpipe run ~/Documents/archive > ~/docpipe.log 2>&1 &
+tail -f ~/docpipe.log
+#+END_SRC
+
+Progress lines look like:
+
+#+BEGIN_EXAMPLE
+[184/1000]  18%    52h left  doc_4ba28c156d p2
+#+END_EXAMPLE
+
+Safe to interrupt at any time (Ctrl-C finishes the current document first).
+Re-running skips everything that already has a sidecar, so if the machine
+reboots at 3am you simply run the same command again.
+
+** Stopping a run
+
+#+BEGIN_SRC bash
+docpipe stop /home/jdyer/nas/Documents          # graceful
+docpipe stop /home/jdyer/nas/Documents --force  # only if wedged
+#+END_SRC
+
+=stop= sends SIGINT to the recorded pid, waits for it to finish the page in
+flight, lets it rebuild the index, and removes =_docpipe/run.pid=.
+
+What each signal does:
+
+| signal              | behaviour                                              |
+|---------------------+--------------------------------------------------------|
+| =Ctrl-C=            | graceful: finish page, index, exit                     |
+| =kill -INT <pid>=   | same as Ctrl-C                                         |
+| =kill -TERM <pid>=  | same (docpipe converts it to Ctrl-C)                   |
+| =kill -9 <pid>=     | instant, no index; sidecars are written atomically     |
+| =killall -9 python3= | *never* - also kills unrelated Python, no cleanup     |
+
+If something is killed hard, nothing is lost except the index refresh:
+
+#+BEGIN_SRC bash
+docpipe index /home/jdyer/nas/Documents
+#+END_SRC
+
+Sidecars are written to a temp file and renamed, so a hard kill can never leave
+a half-written =.md= that would be silently skipped next time.
+
+=run= refuses to start a second instance on the same archive while one is
+active, so you cannot accidentally double-process it.
+
+* Step 5 - morning checks
+
+#+BEGIN_SRC bash
+docpipe stats  ~/Documents/archive
+docpipe review ~/Documents/archive
+
+# items where the model stopped early and had to be re-sliced
+grep -rl possible_truncation ~/Documents/archive/_docpipe/sidecars | wc -l
+
+# failures that did not stop the run
+cat ~/Documents/archive/_docpipe/errors.jsonl
+#+END_SRC
+
+=review= lists anything with =confidence: low= or a non-empty
+=unconfirmed_numbers= field. *For anything financial, treat
+=unconfirmed_numbers= as a mandatory look-at*, not a suggestion: those are
+numbers the model produced that Tesseract never saw.
+
+* Step 6 - search it
+
+#+BEGIN_SRC bash
+docpipe search "car insurance policy number"
+docpipe search "what did I buy from escape motions"
+docpipe search "book review" --docs-only
+docpipe search "invoice" --type receipt --since 2023-01-01
+docpipe search "policy" --json | jq .
+#+END_SRC
+
+The archive is remembered after the first command, so =search= works from any
+directory. Override with =-a ~/Documents/other-archive=.
+
+* Ongoing maintenance
+
+** Adding new documents
+
+Drop the new files into the archive and re-run the same command:
+
+#+BEGIN_SRC bash
+docpipe run ~/Documents/archive
+#+END_SRC
+
+=run= rescans the tree by default, then skips everything that already has a
+sidecar. A rescan of ~900 files takes under 10 minutes; the transcription is what
+takes days. Use =--no-scan= to reuse an existing inventory.
+
+** Reclassify metadata without re-doing vision
+
+Classification is the weak spot of a 3B model and it is the cheap part, so it is
+decoupled. Sidecars are untouched except for their frontmatter.
+
+#+BEGIN_SRC bash
+docpipe enrich ~/Documents/archive --types other,letter
+docpipe index  ~/Documents/archive
+#+END_SRC
+
+If you later add RAM:
+
+#+BEGIN_SRC bash
+docpipe --text-model qwen2.5vl:7b enrich ~/Documents/archive
+#+END_SRC
+
+This is the escape hatch: 70 hours of vision is never repeated to improve
+metadata.
+
+** Re-transcribe only the weak items
+
+#+BEGIN_SRC bash
+docpipe transcribe ~/Documents/archive --redo-below medium
+#+END_SRC
+
+=--redo-below high= redoes everything at medium or below.
+=--redo= redoes the lot.
+
+** Re-index after changing chunking or embeddings
+
+#+BEGIN_SRC bash
+docpipe index ~/Documents/archive            # incremental
+docpipe index ~/Documents/archive --rebuild  # from scratch
+#+END_SRC
+
+* Command reference
+
+| Command              | Does                                                   |
+|----------------------+--------------------------------------------------------|
+| =scan=               | inventory, orientation, duplicate groups, quality gate |
+| =transcribe=         | vision pass + metadata + verification                  |
+| =enrich=             | metadata only, no image reads                          |
+| =index=              | chunk + embed sidecars into sqlite                     |
+| =run=                | scan + transcribe + index                              |
+| =plan=               | counts and runtime estimate                            |
+| =stats=              | confidence and flag breakdown                          |
+| =review=             | list items needing a human                             |
+| =search=             | hybrid BM25 + vector                                   |
+
+Useful flags (accepted before or after the subcommand):
+
+| Flag                 | Meaning                                                |
+|----------------------+--------------------------------------------------------|
+| =--limit N=          | process at most N items                                |
+| =--redo=             | redo everything                                        |
+| =--redo-below LEVEL= | redo items below =low= / =medium= / =high=             |
+| =--types a,b=        | enrich only these doc_types                            |
+| =--vision-edge PX=   | image size sent to the VLM (default 1024)              |
+| =--model NAME=       | local vision model                                     |
+| =--text-model NAME=  | local metadata model (default: same as vision)         |
+| =--workdir DIR=      | state directory (default =<archive>/_docpipe=)         |
+| =--in-place=         | write =.md= next to each image instead of sidecars/    |
+| =--exclude GLOB=     | skip files matching the glob (repeatable)              |
+| =--dedupe=           | also group near-identical images (opt-in)              |
+| =--no-scan=          | reuse the existing inventory instead of rescanning     |
+
+* Hardware reality
+
+Measured on this machine: 4 cores, 7 GB RAM, no GPU.
+
+- ~3-5 minutes per image page.
+- ~90% of that is vision encoding, which scales with image pixels.
+- 1000 documents is roughly *50-70 hours* -- several nights.
+
+Your archive as scanned on 2026-12-07:
+
+| metric                        | value |
+|-------------------------------+-------|
+| source files                  | 512   |
+| pages / items                 | 755   |
+| needing the vision model      | 620   |
+| text-layer PDF pages (fast)   | 135   |
+| flagged blurry / low-res      | 14    |
+| exact duplicate files         | 19    |
+| estimated runtime             | 39-45 hours |
+
+The estimate range is wide because escalation (retry + slicing) on a truncated
+page can triple that page's cost.
+
+Why not the bigger model: =gemma4:31b= is 19 GB and cannot run in 7 GB. It is
+installed but unusable here. Do not point =--model= at it.
+
+Levers that actually help:
+
+1. Close Firefox and Thunderbird (~1.3 GB freed). Biggest single win.
+2. Leave =--vision-edge= at 1024. Raising it to 1344 lifts vision tokens from
+   ~1276 to ~1892 and nearly doubles the time.
+3. Avoid re-triggering escalation. A page the model truncates is retried with
+   slicing and can cost triple.
+
+* Troubleshooting
+
+** "cannot reach ollama"
+#+BEGIN_SRC bash
+systemctl --user start ollama    # or: ollama serve &
+curl -s localhost:11434/api/version
+#+END_SRC
+
+** "vision model 'X' is not pulled locally"
+#+BEGIN_SRC bash
+ollama pull qwen2.5vl:3b
+ollama list
+#+END_SRC
+
+** "refusing to use 'X': it is a hosted model"
+Working as intended. Pick a pulled local model. If you genuinely want a cloud
+model you must edit =assert_local= in =llm.py= -- think about the PII first.
+
+** It is much slower than expected
+Check =free -h= while it runs. If swap is being used, close applications. Check
+=ollama ps= to confirm the model is resident rather than repeatedly loading.
+
+** A document came out garbled
+#+BEGIN_SRC bash
+docpipe transcribe ~/Documents/archive --redo-below low
+#+END_SRC
+For dense multi-column pages, raise the resolution for a one-off:
+#+BEGIN_SRC bash
+docpipe --vision-edge 1344 transcribe ~/Documents/archive --redo
+#+END_SRC
+
+* Where things live
+
+#+BEGIN_EXAMPLE
+<archive>/_docpipe/
+  sidecars/…/*.md    one markdown file per page   <- feed this to your RAG
+  index.db           sqlite: docs, chunks, BM25 + vectors
+  inventory.jsonl    what was found, quality, duplicate groups
+  ocr/               independent OCR text, kept for re-verification
+  errors.jsonl       per-item failures (the run continues)
+  timings.jsonl      measured seconds per image, drives the ETA
+  oriented/          normalised + tiled working images
+  vision/            downscaled copies actually sent to the model
+#+END_EXAMPLE
+
+To feed a RAG stack, point it at =_docpipe/sidecars/= -- the frontmatter is
+valid YAML and the body is clean Markdown.
+
+* Known limitations
+
+- *Multi-column layouts* (newspapers) can interleave. Layout detection would fix
+  it; the prompt alone does not.
+- *Tile boundaries* can cut a sentence. Overlap plus the chunk context header
+  mitigate but do not eliminate this.
+- *Classification accuracy* is 3B-grade. Use =enrich= with a larger text model
+  later if it matters.
+- *No reranker.* Fused top-k is good, not perfect ordering.
+- *Confidence is per-document, not per-field.* Only =unconfirmed_numbers= gives a
+  field-level warning, and only for digits.
+
+* Note on this file's location
+
+It lives in =~/bin= because that is where you asked for it. =~/bin= is on PATH,
+so it is harmless, but if you would rather keep it with the rest of the docpipe
+install:
+
+#+BEGIN_SRC bash
+mv ~/bin/docpipe-runbook.org ~/.local/share/docpipe/
+#+END_SRC
