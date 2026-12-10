@@ -91,6 +91,7 @@ meld
 mesa
 mp3info
 mpv
+mpvpaper
 ncdu
 nfs-utils
 nmap

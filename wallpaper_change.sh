@@ -24,6 +24,7 @@ cp -f $wallpaper_path ~/.last_wallpaper.jpg
 chmod 644 ~/.last_wallpaper.jpg
 
 if [[ $XDG_SESSION_TYPE == "wayland" ]]; then
+    pkill -x mpvpaper-holder 2>/dev/null; pkill -x mpvpaper 2>/dev/null; rm -f ~/.wallpaper_video_enabled
     pkill swaybg
     # --- scaling mode variants (uncomment one) ---
     # Fill entire output, cropping to maintain aspect ratio

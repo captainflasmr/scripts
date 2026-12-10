@@ -14,7 +14,11 @@ killall -q $KILL_LIST
 if [[ $XDG_SESSION_TYPE == "wayland" ]]; then
     toggle_wlr_keyboard.sh
     sway-audio-idle-inhibit &
-    swaybg -i ~/.last_wallpaper.jpg &
+    if [ -f ~/.wallpaper_video_enabled ]; then
+        wallpaper_video.sh start
+    else
+        swaybg -i ~/.last_wallpaper.jpg &
+    fi
     dunst &
 fi
 

@@ -26,6 +26,7 @@ cp -f "$previous_path" ~/.last_wallpaper.jpg
 > ~/.previous_wallpaper_path
 
 if [[ $XDG_SESSION_TYPE == "wayland" ]]; then
+    pkill -x mpvpaper-holder 2>/dev/null; pkill -x mpvpaper 2>/dev/null; rm -f ~/.wallpaper_video_enabled
     pkill swaybg
     swaybg -i "$previous_path" &
 fi
