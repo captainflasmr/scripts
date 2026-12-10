@@ -14,6 +14,7 @@ step_restore_home() {
         --exclude '.gnupg/' --exclude '.ssh/' \
         --exclude '.authinfo' --exclude '.authinfo.gpg' \
         --exclude '.mbsyncpass*' \
+        --exclude '.config/syncthing/' \
         "$SRC_DIR/home/" "$HOME/"
 }
 
@@ -661,7 +662,8 @@ Install finished. Worth checking / doing manually:
   • ~/.emacs.d and ~/.config are restored as git repos — 'git status' in each to confirm.
   • Verify ssh: ssh -T git@github.com
   • Verify gh/git push: gh auth status  (then 'gh auth login' if not authenticated)
-  • syncthing folders (~/DCIM, ~/Snapseed).
+  • Syncthing is opt-in: install/configure it here if wanted, then run
+    'touch ~/.config/syncthing/autostart' to start it at login.
   • Email: ensure .mbsyncpass-{james,jimbob,captainflasmr} are in the secrets archive.
   • Run 'mbsync -a' to fetch new mail, then 'mu index' to update the search index.
 EOF

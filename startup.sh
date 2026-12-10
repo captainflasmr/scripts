@@ -23,7 +23,14 @@ kdeconnect-indicator &
 nm-applet --indicator &
 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 &
 ydotoold --socket-perm 0777 --socket-path=/run/user/1000/.ydotool_socket &
-syncthing --no-browser --home="/home/jdyer/.config/syncthing" &
+
+# Syncthing is opt-in per machine: only autostart where sync has been set up
+# and explicitly enabled. ~/.config/syncthing is machine-local and excluded
+# from backups, so every laptop keeps its own device identity and folders.
+if [[ -f $HOME/.config/syncthing/autostart ]]; then
+    syncthing --no-browser --home="$HOME/.config/syncthing" &
+fi
+
 autotiling &
 
 # Start the bar after the session services above are up, and give Sway's

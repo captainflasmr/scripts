@@ -142,7 +142,6 @@ spice-gtk
 sshfs
 swayr
 subversion
-syncthing
 tesseract
 tesseract-data-eng
 texlive-latex

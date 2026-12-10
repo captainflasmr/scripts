@@ -92,7 +92,6 @@ pavucontrol
 pcmanfm
 rofi
 scribus
-syncthing
 thunar
 thunderbird
 vlc

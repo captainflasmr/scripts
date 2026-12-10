@@ -119,6 +119,21 @@ flags: =--full= (whole do_backup home, default) Â· =--curated= (dotfiles only) Â
 
 =do_backup= publishes the main laptop's home to the NAS, and =sync-from-nas.sh= pulls that data onto whichever machine you're using. There is no background watcher or automatic reverse sync: edits made on another machine are not pushed back by themselves. Copy them to the NAS explicitly (or make them on the main laptop), then run =sync-from-nas.sh= on the machine that should receive the NAS copy.
 
+* Syncthing is opt-in per machine
+
+Bootstrap deliberately does *not* install or configure Syncthing on a new box, and =~/.config/syncthing= is excluded from the home payload, =do_backup= and =sync-from-nas.sh= (see =lib/home-exclude.txt=). Every machine therefore keeps its own device identity, folders and devices instead of inheriting another laptop's setup.
+
+On the one machine that should sync, set it up by hand:
+
+#+begin_src bash
+sudo pacman -S syncthing        # Arch
+sudo apt install syncthing      # Mint
+syncthing                       # open http://127.0.0.1:8384 and add folders/devices
+touch ~/.config/syncthing/autostart   # opt this machine into ~/bin/startup.sh
+#+end_src
+
+=~/bin/startup.sh= only launches Syncthing when that =autostart= marker exists, so the other laptops stay quiet until you choose to set them up too.
+
 * The single source of truth for "my data"
 
 Every sync path reads the same definitions in =lib/=, so nothing drifts:
