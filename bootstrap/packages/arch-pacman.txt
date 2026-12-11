@@ -61,6 +61,7 @@ gvfs-smb
 hunspell
 hunspell-en_gb
 id3v2
+imagemagick
 inkscape
 inotify-tools
 intel-media-driver
@@ -80,6 +81,7 @@ kvantum-theme-materia
 less
 libiconv
 libreoffice-fresh
+libretro-shaders-slang
 libva-intel-driver
 libxcrypt-compat
 localsend

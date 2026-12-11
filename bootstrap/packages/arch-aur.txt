@@ -1,5 +1,6 @@
 # Arch AUR packages (installed via yay/paru). Comment out with #.
 autotiling
+emulationstation-de
 f3
 grpcui
 grpcurl-bin
