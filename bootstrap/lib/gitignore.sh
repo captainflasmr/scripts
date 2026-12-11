@@ -52,8 +52,16 @@ GIT_INCLUDE_OVERRIDES=(
     '/.config/gh/**'
     '/.config/waybar/'
     '/.config/waybar/**'
+    # Christmas variant: source files are git-tracked like the other waybar_*
+    # variants, but the generated style.theme.css is git-ignored; include the
+    # whole tree so the themed (white) copy reaches the NAS too.
+    '/.config/waybar_christmas/'
+    '/.config/waybar_christmas/**'
     # sway/ itself is tracked, but this single config file is git-ignored.
     '/.config/sway/config.d/power_save'
+    # Which Waybar variant is current (switch_waybar.sh / launch_waybar read
+    # it); a single git-ignored line in the ~/.config repo root.
+    '/.config/waybar_active'
     # ~/wallpaper is a git repo that tracks only its scripts/README; .gitignore
     # drops every image file. Re-include the whole tree so the wallpapers are
     # backed up, not just the git-tracked files.
