@@ -24,6 +24,13 @@
 .password-store
 .ssh
 .profile
+# Wallpaper state: startup.sh/swaybg restore the last wallpaper (and, for
+# Christmas, its snow-overlay video from Videos/wallpaper-snow/) from these.
+.last_wallpaper.jpg
+.last_wallpaper_path
+.previous_wallpaper_path
+.wallpaper_snow_video
+.wallpaper_video_enabled
 Applications
 DCIM
 Games
