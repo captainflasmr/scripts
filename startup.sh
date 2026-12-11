@@ -15,7 +15,12 @@ if [[ $XDG_SESSION_TYPE == "wayland" ]]; then
     toggle_wlr_keyboard.sh
     sway-audio-idle-inhibit &
     if [ -f ~/.wallpaper_video_enabled ]; then
-        wallpaper_video.sh start
+        snow_video=$(cat ~/.wallpaper_snow_video 2>/dev/null)
+        if [ -n "$snow_video" ] && [ -f "$snow_video" ]; then
+            wallpaper_video.sh start "$snow_video"
+        else
+            wallpaper_video.sh start
+        fi
     else
         swaybg -i ~/.last_wallpaper.jpg &
     fi

@@ -85,3 +85,10 @@ if [ ! -s "$theme_active" ] || [ "$(cat "$theme_active")" = "pywal" ]; then
     ~/.config/sway/scripts/theme-switch --pywal-waybar --no-restart >/dev/null 2>&1 || true
     pkill -SIGUSR2 -x waybar 2>/dev/null || true
 fi
+
+# This script only ever picks from wallpaper-christmas, so always follow up
+# with the snow-overlay video version (cached per wallpaper; on a cache miss
+# the static swaybg image above stays up until generation finishes).
+if [[ $XDG_SESSION_TYPE == "wayland" ]]; then
+    ~/bin/wallpaper_snow.sh "$wallpaper_path"
+fi

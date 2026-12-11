@@ -52,4 +52,9 @@ if [ ! -s "$theme_active" ] || [ "$(cat "$theme_active")" = "pywal" ]; then
     swaymsg client.urgent            "$c1" "$c1" "$bg" "$fg" "$c1"
 fi
 
+# Restored wallpaper is a Christmas still too: give it its snow video.
+if [[ $XDG_SESSION_TYPE == "wayland" ]]; then
+    ~/bin/wallpaper_snow.sh "$previous_path"
+fi
+
 notify-send "Wallpaper rejected and deleted" "$(basename "$current_path") removed"

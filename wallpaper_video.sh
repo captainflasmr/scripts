@@ -21,6 +21,11 @@ start_video() {
     stop_video
     pkill -x swaybg 2>/dev/null
     touch "$FLAG"
+    # A manually started different video supersedes the recorded snow
+    # composite, so startup.sh falls back to the default loop.
+    if [ "$VIDEO" != "$(cat "$HOME/.wallpaper_snow_video" 2>/dev/null)" ]; then
+        rm -f "$HOME/.wallpaper_snow_video"
+    fi
     # -p auto-pauses mpv when the wallpaper is covered by windows (saves CPU/battery)
     # Prefer the packaged mpvpaper (pacman, see bootstrap packages); fall back to local build.
     local bin; bin="$(command -v mpvpaper || echo "$HOME/.local/bin/mpvpaper")"
