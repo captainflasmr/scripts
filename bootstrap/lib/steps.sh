@@ -286,14 +286,111 @@ EOF
     fi
 }
 
+# --- Icedrive offsite backup ----------------------------------------------
+# Icedrive is a vendor AppImage (no Arch/Mint package), so - like Kiwix's
+# ZIMs - it is not carried on the stick: this step downloads the pinned
+# AppImage into ~/Applications when none is there yet, extracts its icon,
+# and writes a rofi launcher (drun reads ~/.local/share/applications).
+# The backup script itself (~/bin/icedrive-backup) rides along with the
+# restored ~/bin (step_restore_home / sync-from-nas) and mirrors the shared
+# home-include set to ~/Icedrive/Mount/Backup/home; the app mounts the
+# virtual drive at ~/Icedrive/Mount once logged in. Bump ICEDRIVE_VERSION
+# (and the URL) here when upstream ships a new AppImage; an existing
+# AppImage in ~/Applications is reused as-is, never re-downloaded.
+step_icedrive() {
+    section "Icedrive offsite backup"
+
+    local apps_dir="$HOME/Applications"
+    local url="https://cdn.icedrive.net/static/apps/linux/Icedrive_4.0.8_amd64.AppImage"
+    mkdir -p "$apps_dir" "$HOME/Icedrive/Mount" \
+             "$HOME/.local/share/applications" \
+             "$HOME/.local/share/icons/hicolor/128x128/apps"
+
+    local appimage
+    appimage=$(ls -t "$apps_dir"/Icedrive_*_amd64.AppImage 2>/dev/null | head -n 1)
+    if [[ -n $appimage && -x $appimage ]]; then
+        info "found $appimage"
+    else
+        appimage="$apps_dir/$(basename "$url")"
+        command -v curl &>/dev/null || { warn "curl not found - cannot download Icedrive, skipping"; return 0; }
+        info "downloading Icedrive AppImage -> $appimage"
+        if curl -L --fail --progress-bar -o "$appimage.tmp" "$url" \
+                && mv "$appimage.tmp" "$appimage" && chmod +x "$appimage"; then
+            info "downloaded $appimage"
+        else
+            rm -f "$appimage.tmp"
+            warn "Icedrive download failed (offline?) - skipping; re-run with: install.sh --step step_icedrive"
+            return 0
+        fi
+    fi
+
+    # Icon: extract just the bundled PNG from the AppImage (no GUI needed).
+    local tmpd icon_src icon_dst
+    tmpd=$(mktemp -d)
+    ( cd "$tmpd" && "$appimage" --appimage-extract \
+        'usr/share/icons/hicolor/128x128/apps/Icedrive.png' >/dev/null 2>&1 ) || true
+    icon_src="$tmpd/squashfs-root/usr/share/icons/hicolor/128x128/apps/Icedrive.png"
+    icon_dst="$HOME/.local/share/icons/hicolor/128x128/apps/Icedrive.png"
+    if [[ -f $icon_src ]]; then
+        install -m 0644 "$icon_src" "$icon_dst" && info "installed icon: $icon_dst"
+    else
+        warn "could not extract Icedrive icon (launcher will use a generic icon)"
+    fi
+    rm -rf "$tmpd"
+
+    # Launcher for rofi drun / desktop menus.
+    local launcher="$HOME/.local/share/applications/icedrive.desktop"
+    cat > "$launcher" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Icedrive
+Comment=Secure cloud storage for your desktop.
+Exec=$appimage
+Icon=Icedrive
+Terminal=false
+Categories=Network;FileTools;
+StartupWMClass=Icedrive
+EOF
+    info "wrote launcher: $launcher"
+    command -v update-desktop-database &>/dev/null && \
+        update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+
+    [[ -x $HOME/bin/icedrive-backup ]] \
+        || warn "~/bin/icedrive-backup not found - it rides along with the ~/bin restore; restore home or run sync-from-nas.sh, then re-run this step"
+    info "next: launch Icedrive (rofi: 'ice'), log in, enable the virtual drive (mounts at ~/Icedrive/Mount), then run: icedrive-backup"
+}
+
 # --- cron + NAS auto-mount on reboot --------------------------------------
 # Optional: only useful on machines that live on your LAN with the NAS.
+# Layout (mirrors ~/bin/startup_root.sh, which does the actual mounting as
+# a watchdog): mountpoint /mnt/nas OUTSIDE $HOME, ~/nas a symlink to it.
+# A dead NFS mount inside $HOME blocks every $HOME listing (ls/Thunar/
+# find ~) on stat; outside, nothing touches it unless you go there. The
+# mount itself is soft/timeout-bounded in startup_root.sh.
 step_cron_nasmount() {
     section "Cron / NAS auto-mount"
-    # NFS can't mount onto a missing dir; create ~/nas now so the first @reboot
-    # mount (and a manual sync-from-nas.sh) works without hand-creating it.
-    mkdir -p "$HOME/nas"
-    info "mount point ready: $HOME/nas"
+    # NFS can't mount onto a missing dir; create both now so the first
+    # @reboot mount (and a manual sync-from-nas.sh) works without
+    # hand-creating anything. startup_root.sh re-ensures both at runtime.
+    sudo mkdir -p /mnt/nas
+    sudo chown "$USER" /mnt/nas 2>/dev/null || true
+    if [[ -L "$HOME/nas" ]]; then
+        info "nas link ready: $HOME/nas -> $(readlink "$HOME/nas")"
+    elif [[ -d "$HOME/nas" ]] && ! mountpoint -q "$HOME/nas" 2>/dev/null \
+            && rmdir "$HOME/nas" 2>/dev/null; then
+        ln -s /mnt/nas "$HOME/nas"
+        info "mount point ready: /mnt/nas (linked as $HOME/nas)"
+    elif [[ ! -e "$HOME/nas" ]]; then
+        ln -s /mnt/nas "$HOME/nas"
+        info "mount point ready: /mnt/nas (linked as $HOME/nas)"
+    else
+        warn "$HOME/nas exists and is not a symlink/empty dir; leaving it as-is"
+    fi
+    # Thunar/GTK sidebar bookmark for the mount (plain NFS mounts don't
+    # show up as devices); idempotent.
+    touch "$HOME/.gtk-bookmarks"
+    grep -Fxq 'file:///mnt/nas NAS' "$HOME/.gtk-bookmarks" 2>/dev/null \
+        || echo 'file:///mnt/nas NAS' >> "$HOME/.gtk-bookmarks"
     case "$DISTRO" in
         arch) sudo pacman -S --needed --noconfirm cronie >/dev/null 2>&1
               sudo systemctl enable --now cronie ;;
@@ -664,6 +761,8 @@ Install finished. Worth checking / doing manually:
   • Verify gh/git push: gh auth status  (then 'gh auth login' if not authenticated)
   • Syncthing is opt-in: install/configure it here if wanted, then run
     'touch ~/.config/syncthing/autostart' to start it at login.
+  • Icedrive: launch it from rofi ('ice'), log in and enable the virtual
+    drive (~/Icedrive/Mount), then run 'icedrive-backup' for the offsite mirror.
   • Email: ensure .mbsyncpass-{james,jimbob,captainflasmr} are in the secrets archive.
   • Run 'mbsync -a' to fetch new mail, then 'mu index' to update the search index.
 EOF

@@ -182,6 +182,20 @@ If at least one readable ZIM is present at install time the service is enabled a
 
 Manage it with =systemctl --user status kiwix-serve=, =restart=, or =stop=; logs are in =journalctl --user -u kiwix-serve -f=. Adding or updating a ZIM is just putting the file in =~/zim= and restarting the service — filenames do not need to be edited into the unit. Re-running the installer's =--step step_kiwix= refreshes the wrapper and unit from =lib/kiwix-serve-start=.
 
+* Icedrive offsite backup
+
+=step_icedrive= installs Icedrive (the offsite mirror target of =do_backup=) on a fresh box. Icedrive ships a vendor AppImage, not a distro package, so it is *not* carried on the stick: the step downloads the pinned AppImage into =~/Applications= if none is there yet (existing files are reused, never re-downloaded — bump the URL in =steps.sh= for a new upstream version), extracts its icon, and writes a launcher.
+
+| Path | Purpose |
+|---------------------------------------------------+----------------------------------------------------------------|
+| =~/Applications/Icedrive_*_amd64.AppImage= | the Icedrive desktop app (mounts the virtual drive) |
+| =~/.local/share/applications/icedrive.desktop= | launcher — found by rofi =drun= (type =ice=) |
+| =~/.local/share/icons/hicolor/128x128/apps/Icedrive.png= | app icon extracted from the AppImage |
+| =~/Icedrive/Mount= | virtual-drive mount point (created by the step; the app mounts here on login) |
+| =~/bin/icedrive-backup= | the backup script itself — rides along with the =~/bin= restore, not duplicated in =lib/= |
+
+First run is manual: launch Icedrive from rofi, log in, enable the virtual drive, then =icedrive-backup --dry-run= and =icedrive-backup=. The script mirrors the shared home-include set (same lists as =do_backup home=) to =Backup/home= in the mount's standard space — WebDAV is not used, as Icedrive sunsetting it since Apr 2026. The app's own state (=.local/share/net.icedrive.desktop= etc.) is excluded in =home-exclude.txt= so it is never mirrored to the NAS or pulled to another machine. Re-run just this step with =install.sh --step step_icedrive=.
+
 * Notes / caveats
 
 - The Mint list is *curated*, not auto-translated. Cinnamon/X11 means the whole Wayland stack is omitted; a few apps (vscode, zed, veracrypt, ollama) have no apt package and are noted as TODO in =mint-apt.txt=.

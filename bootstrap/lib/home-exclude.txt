@@ -35,6 +35,11 @@
 .config/chromium
 .config/gnome-boxes
 .config/icedrive
+# Icedrive desktop app (current net.icedrive.desktop layout): machine-local
+# state of the backup target itself (salts, session/transfer DBs written by
+# the running app) - never mirror it to the NAS or pull it to another box.
+.local/share/net.icedrive.desktop
+.config/net.icedrive.desktop
 .config/libvirt
 # Firefox profile (re-included by GIT_INCLUDE_OVERRIDES in do_backup). Keep
 # settings/logins/bookmarks/extensions; drop crash dumps, telemetry and locks.

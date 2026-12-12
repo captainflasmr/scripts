@@ -98,6 +98,9 @@ build_gitignore_excludes() {
     local gitdir repo entry full rel
     # Prune node_modules/.cache/__pycache__ so the scan stays fast; prune .git
     # dirs themselves so find doesn't recurse into their (large) object store.
+    # Also prune $root/nas: the NAS mountpoint (now a symlink to /mnt/nas,
+    # once a real mount inside $HOME) — descending it is slow when healthy
+    # and blocks forever when the NAS is unreachable on a hard mount.
     while IFS= read -r -d '' gitdir; do
         repo=$(dirname "$gitdir")
         while IFS= read -r -d '' entry; do
@@ -115,8 +118,8 @@ build_gitignore_excludes() {
             printf '/%s\n' "$rel"
         done < <(git -C "$repo" ls-files --others --ignored --exclude-standard -z --directory 2>/dev/null)
     done < <(find "$root" -maxdepth 5 \
-                \( -name node_modules -o -name .cache -o -name __pycache__ \
-                   -o -name offline-packages \) -prune \
+                \( -path "$root/nas" -o -name node_modules -o -name .cache \
+                   -o -name __pycache__ -o -name offline-packages \) -prune \
                 -o -type d -name .git -prune -print0 2>/dev/null) >> "$tmp"
 
     if [[ -s "$tmp" ]]; then

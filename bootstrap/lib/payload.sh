@@ -37,6 +37,7 @@ unset _l
 # patterns apply as on the NAS backup.
 HOME_INCLUDE=( .config bin scripts .emacs.d .thunderbird
                .profile .bashrc .bash_profile .bash_logout .gitconfig .ignore
+               .gtk-bookmarks
                .claude .claude.json .local/share/opencode )
 # Secrets bundled into the encrypted archive (relative to $HOME).
 SECRET_INCLUDE=( .ssh .gnupg .authinfo .authinfo.gpg )

@@ -1,4 +1,6 @@
 # Flatpaks (flathub app IDs). Common to Arch and Mint. Comment out with #.
 com.github.d4nj1.tlpui
+info.rttr.Return-To-The-Roots
+net.pcsx2.PCSX2
 org.localsend.localsend_app
 #org.gtk.Gtk3theme.Adwaita-dark

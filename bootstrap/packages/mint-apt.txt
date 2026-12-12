@@ -11,6 +11,7 @@
 acpi
 alsa-utils
 btop
+curl
 eza
 calcurse
 cmake
@@ -109,6 +110,8 @@ mesa-utils
 
 # --- filesystems / network ---
 cups
+fuse3
+libfuse2t64
 gvfs
 gvfs-backends
 nfs-common

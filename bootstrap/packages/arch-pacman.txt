@@ -19,6 +19,7 @@ cpupower
 croc
 cronie
 cups
+curl
 devede
 digikam
 docker
@@ -40,6 +41,7 @@ fish
 flatpak
 font-manager
 foot
+fuse3
 gdb
 gimp
 gimp-plugin-gmic

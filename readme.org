@@ -68,6 +68,15 @@ Below is a brief description of each script and its functionality.
   huge =DVD= and =Archive= trees. Run a normal backup of the same mount later
   to add the rest; the include list scopes =--delete=, so nothing already
   copied is removed.
+- *icedrive-backup*: Offsite twin of =do_backup home=: mirrors the same
+  home-include set (same excludes + gitignore handling, no ~/nas bulk) to
+  the Icedrive desktop app's mounted drive (~/Applications/Icedrive_*.AppImage,
+  mounted at =~/Icedrive/Mount=), at =Backup/home= in the standard
+  (non-encrypted) space. Plain rsync mirror, versioned by Icedrive itself;
+  WebDAV is not used (Icedrive sunsetting it since Apr 2026). =--recent N=
+  copies only files modified in the last N days and never deletes;
+  =--dry-run= previews. The script probes for the =:= in Maildir filenames
+  and falls back to =Maildir.tar.gz= if the mount rejects them.
 
 ** Screenshot & Screen Recording
 

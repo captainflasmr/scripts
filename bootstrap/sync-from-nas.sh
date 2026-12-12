@@ -54,7 +54,10 @@ source "$BOOTSTRAP_DIR/lib/common.sh"
 source "$BOOTSTRAP_DIR/lib/payload.sh"   # DATA_DIRS / HOME_INCLUDE / HOME_EXCLUDES
 
 # --- NAS connection (mirror of ~/bin/startup_root.sh) ---------------------
-NAS_MOUNT="$HOME/nas"
+# The watchdog mounts at /mnt/nas with ~/nas as a symlink; mount/mountpoint
+# operations should use the real path when it exists. Not-yet-converted
+# machines fall back to the legacy $HOME/nas mountpoint.
+if [[ -d /mnt/nas ]]; then NAS_MOUNT="/mnt/nas"; else NAS_MOUNT="$HOME/nas"; fi
 NAS_HOME="$NAS_MOUNT/Home"               # the live mirror of $HOME on the NAS
 REMOTE_PATH="/volume1/Drive"
 # NAS moved to the Atria mesh subnet (192.168.7.x) after leaving the Virgin router.
@@ -97,8 +100,10 @@ ensure_nas() {
     for ip in "${TARGET_IPS[@]}"; do
         ping -c1 -W1 "$ip" &>/dev/null || continue
         info "trying $ip:$REMOTE_PATH"
+        # soft/timeo/retrans mirror startup_root.sh: a vanished NAS must
+        # EIO in seconds rather than hang this script (and its rsync) forever.
         sudo mount -t nfs \
-            -o nfsvers=3,rsize=1048576,wsize=1048576,noatime,actimeo=60 \
+            -o nfsvers=3,rsize=1048576,wsize=1048576,noatime,actimeo=60,soft,timeo=50,retrans=2 \
             "$ip:$REMOTE_PATH" "$NAS_MOUNT" &>/dev/null
         mountpoint -q "$NAS_MOUNT" && [[ -d $NAS_HOME ]] && { info "mounted via $ip"; return 0; }
     done

@@ -19,8 +19,12 @@
 .dircolors
 .emacs.d
 .gnupg
+.gtk-bookmarks
 .ignore
 .local
+.s25rttr/CONFIG.INI
+.s25rttr/SAVE
+.var/app/net.pcsx2.PCSX2
 .password-store
 .ssh
 .profile
@@ -33,6 +37,7 @@
 .wallpaper_video_enabled
 Applications
 DCIM
+ES-DE
 Games
 KritaRecorder
 Snapseed

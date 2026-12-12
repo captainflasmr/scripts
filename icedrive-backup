@@ -1,0 +1,272 @@
+#!/bin/bash
+# icedrive-backup - offsite mirror of the home essentials to Icedrive.
+#
+# Counterpart of `do_backup home` (which mirrors $HOME to ~/nas/Home):
+# same include/exclude lists, same gitignore handling, different target.
+# NAS bulk (DVD/Archive/Art/Music/Photos...) is deliberately NOT included:
+# home-include.txt is relative to $HOME so ~/nas never enters the transfer.
+#
+# Target: the Icedrive desktop app's mounted virtual drive (native Linux
+# app, ~/Applications/Icedrive_*_amd64.AppImage, mounted at
+# ~/Icedrive/Mount), at Backup/home in its standard (non-encrypted) space
+# - a deliberate choice on 2026-12-12: protection is the account login +
+# TLS, Icedrive servers can read the contents (incl. .ssh/.gnupg). Its own
+# file versioning gives some rollback. WebDAV is NOT used: Icedrive
+# disabled it for new users on 15 Apr 2026 and is sunsetting it for the rest.
+#
+# Usage:
+#   icedrive-backup                      # full mirror (30 GB, 73k files)
+#   icedrive-backup --dry-run            # preview only
+#   icedrive-backup --recent 7           # only files modified in last 7 days
+#   icedrive-backup --dest ~/Icedrive/Mount/Backup/home
+#   icedrive-backup --bwlimit 500        # KB/s throttle for the first sync
+#
+# Notes:
+#   * First sync is large and over a FUSE mount with many small files:
+#     expect hours. Run it plugged in / overnight; re-runs are incremental.
+#   * Close Firefox/VS Code first (or accept a possibly inconsistent copy
+#     of their live databases) - same caveat as do_backup.
+#   * Deletions are scoped exactly like do_backup home: --files-from makes
+#     rsync only delete inside the included dirs. --recent never deletes.
+
+INC_FILE="$HOME/bin/bootstrap/lib/home-include.txt"
+EXC_FILE="$HOME/bin/bootstrap/lib/home-exclude.txt"
+GITIGNORE_LIB="$HOME/bin/bootstrap/lib/gitignore.sh"
+[[ -r $INC_FILE && -r $EXC_FILE && -r $GITIGNORE_LIB ]] || {
+    echo "ERROR: bootstrap lib incomplete ($INC_FILE / $EXC_FILE / $GITIGNORE_LIB)" >&2
+    exit 1
+}
+# shellcheck source=/dev/null
+source "$GITIGNORE_LIB"
+# Cleanup on EXIT only; INT/TERM must exit (via the EXIT trap) rather than
+# clean up and then carry on into the verify step with temp files deleted.
+trap 'command -v cleanup_temp >/dev/null 2>&1 && cleanup_temp; cleanup_git_excludes' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+DRY=0
+RECENT=""
+DEST=""
+BWLIMIT="${ICEDRIVE_BWLIMIT:-0}"
+SANITY=1
+ALLOW_NONMOUNT=0
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --dry-run) DRY=1; shift ;;
+        --recent)
+            [[ ${2:-} =~ ^[0-9]+$ ]] || { echo "--recent needs a day count, e.g. --recent 7" >&2; exit 1; }
+            RECENT="$2"; shift 2 ;;
+        --dest) DEST="$2"; shift 2 ;;
+        --bwlimit) BWLIMIT="$2"; shift 2 ;;
+        --no-sanity) SANITY=0; shift ;;
+        --allow-nonmount) ALLOW_NONMOUNT=1; shift ;;   # testing only
+        -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+        *) echo "Unknown arg: $1 (try --help)" >&2; exit 1 ;;
+    esac
+done
+
+# --- locate the Icedrive mount -------------------------------------------
+# Explicit --dest wins. Otherwise probe the usual mount points and use the
+# first that is actually mounted; the backup proper lives in Backup/home
+# inside it (put Backup in Icedrive's encrypted space in the app).
+find_mount() {
+    local cand
+    # The Linux app mounts at ~/Icedrive/Mount (observed with 4.0.8), with
+    # ~/Icedrive/Sync as a sibling sync folder - ~/Icedrive itself is NOT a
+    # mountpoint. Probe Mount subdirs first, then the plain candidates.
+    for cand in "$HOME/Icedrive/Mount" "$HOME/Drive/Mount" \
+                "$HOME/Icedrive" "$HOME/Drive" "$HOME/icedrive"; do
+        [[ -d $cand ]] && mountpoint -q "$cand" 2>/dev/null && { echo "$cand"; return 0; }
+    done
+    return 1
+}
+
+MOUNT=""
+if [[ -n $DEST ]]; then
+    DST="$DEST"
+elif MOUNT=$(find_mount); then
+    DST="$MOUNT/Backup/home"
+else
+    cat >&2 <<'EOF'
+ERROR: no Icedrive mount found at ~/Icedrive/Mount, ~/Icedrive, ~/Drive or ~/icedrive.
+  1. Launch ~/Applications/Icedrive_*_amd64.AppImage and log in.
+  2. Enable the virtual Drive mount (the app mounts it at ~/Icedrive/Mount).
+  3. Re-run, or pass --dest explicitly:  icedrive-backup --dest <path>
+EOF
+    exit 1
+fi
+
+if [[ $ALLOW_NONMOUNT -eq 0 ]]; then
+    # $DST (or Backup/home under it) may not exist yet, or may exist as a
+    # plain subdir of the mount: walk up until some ancestor is a mountpoint.
+    probe="$DST"
+    on_mount=0
+    while true; do
+        mountpoint -q "$probe" 2>/dev/null && { on_mount=1; break; }
+        [[ $probe == "/" ]] && break
+        probe=$(dirname "$probe")
+    done
+    [[ $on_mount -eq 1 ]] || {
+        echo "ERROR: $DST is not on a mounted filesystem (checked up to $probe)." >&2
+        echo "       Refusing to mirror onto a plain local dir. Launch the Icedrive app," >&2
+        echo "       or use --allow-nonmount for a local test." >&2
+        exit 1
+    }
+fi
+mkdir -p "$DST" 2>/dev/null || true
+
+# Refuse $HOME itself and anything under ~/nas (the local backup target -
+# mirroring onto it would be a no-op loop). A mounted ~/Icedrive under
+# $HOME is fine and is excluded from the transfer below.
+dst_norm="${DST%/}"
+if [[ $dst_norm == "$HOME" || $dst_norm == "$HOME"/nas || $dst_norm == "$HOME"/nas/* ]]; then
+    echo "ERROR: refusing destination $DST" >&2
+    exit 1
+fi
+
+# One run at a time.
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/icedrive-backup.lock"
+flock -n 9 || { echo "icedrive-backup already running." >&2; exit 1; }
+
+LOG_DIR="$HOME/.local/state"
+mkdir -p "$LOG_DIR"
+LOG="$LOG_DIR/icedrive-backup-$(date +%Y%m%d-%H%M%S).log"
+exec > >(tee -a "$LOG") 2>&1
+echo "icedrive-backup $(date)  log=$LOG"
+echo "destination: $DST"
+
+avail=$(df --output=avail -B1 "$DST" 2>/dev/null | tail -n1)
+[[ $avail =~ ^[0-9]+$ && $avail -lt 1073741824 ]] && \
+    echo "WARNING: destination has <1 GiB free ($(numfmt --to=iec "$avail")) - check Icedrive quota."
+
+# --- build the file list ---------------------------------------------------
+SRC="$HOME"
+WORKDIR=""
+cleanup_temp() {
+    cleanup_git_excludes
+    [[ -n $WORKDIR && -d $WORKDIR ]] && rm -rf "$WORKDIR"
+    WORKDIR=""
+}
+
+FILES_FROM="$INC_FILE"
+RECENT_LIST=""
+if [[ -n $RECENT ]]; then
+    WORKDIR=$(mktemp -d -t icedrive-recent.XXXXXX)
+    RECENT_LIST="$WORKDIR/recent.txt"
+    : > "$RECENT_LIST"
+    while IFS= read -r item || [[ -n $item ]]; do
+        [[ -e $SRC/$item ]] || continue
+        # Paths must be relative to $SRC (the rsync transfer root), not to $item.
+        while IFS= read -r -d '' f; do
+            printf '%s\n' "${f#"$SRC"/}"
+        done < <(find "$SRC/$item" -type f -mtime "-$RECENT" -print0 2>/dev/null) >> "$RECENT_LIST"
+    done < <(grep -v '^#' "$INC_FILE" | sed '/^[[:space:]]*$/d')
+    n=$(wc -l < "$RECENT_LIST")
+    echo "recent mode: $n file(s) modified in last $RECENT day(s)"
+    FILES_FROM="$RECENT_LIST"
+fi
+
+# Git-ignored paths under $HOME, exactly as do_backup home does it.
+build_gitignore_excludes "$SRC"
+
+RSYNC_CMD=(
+    rsync -rltsiPv --no-g --copy-links --modify-window=4 --ignore-missing-args --omit-dir-times
+    --filter='P /lost+found'
+    --exclude '.Trash*' --exclude '#recycle*' --exclude '_recycle*'
+    --exclude-from="$EXC_FILE"
+)
+for pat in "${GIT_INCLUDE_OVERRIDES[@]}"; do
+    RSYNC_CMD+=("--include=$pat")
+done
+[[ -n $GIT_EXCLUDE_FILE ]] && RSYNC_CMD+=(--exclude-from="$GIT_EXCLUDE_FILE")
+[[ $DRY -eq 1 ]] && RSYNC_CMD+=(--dry-run)
+[[ $BWLIMIT =~ ^[0-9]+$ && $BWLIMIT -gt 0 ]] && RSYNC_CMD+=(--bwlimit="$BWLIMIT")
+
+# Never recurse into the mount itself if it lives under a listed dir.
+rel_mount=""
+case "$DST/" in
+    "$SRC"/*) rel_mount="${DST#"$SRC"/}" ;;
+esac
+[[ -n $rel_mount ]] && RSYNC_CMD+=(--exclude "/$rel_mount")
+
+# Never back the Icedrive app's own live state into itself: .local/share/
+# net.icedrive.desktop holds its salts/session/transfer DBs (written by the
+# running app, and credential-adjacent). Its caches are already excluded
+# via .cache* in home-exclude.txt and ~/Icedrive via rel_mount above.
+RSYNC_CMD+=(--exclude '.local/share/net.icedrive.desktop' \
+            --exclude '.config/net.icedrive.desktop')
+
+# Full mode mirrors (scoped --delete like do_backup home); recent mode
+# only adds/updates and never deletes anything on Icedrive.
+if [[ -z $RECENT ]]; then
+    RSYNC_CMD+=(--delete --delete-excluded)
+fi
+
+# Maildir filenames contain ':' (e.g. "1642...:2,S"). Local filesystems
+# accept them; exFAT does not. The Icedrive mount accepts them (verified
+# 2026-12-12), but probe anyway and fall back to carrying Maildir.tar.gz
+# (built weekly by do_backup home) if a mount rejects them.
+maildir_path=""
+if [[ $DRY -eq 0 ]]; then
+    probe_file="$DST/.icedrive-backup-probe:test"
+    if touch "$probe_file" 2>/dev/null; then
+        rm -f "$probe_file"
+    else
+        RSYNC_CMD+=(--exclude 'Maildir')
+        [[ -f $HOME/Maildir.tar.gz ]] && RSYNC_CMD+=(--filter='P Maildir.tar.gz') && maildir_path=1
+        echo "NOTE: destination rejects ':' filenames; skipping Maildir/," >&2
+        echo "      $([[ -n $maildir_path ]] && echo 'Maildir.tar.gz will be copied instead.' || echo 'Maildir is NOT backed up - run do_backup home on a 7th/14th/21st/28th first.')" >&2
+    fi
+fi
+
+# --files-from goes last, after all include/exclude rules, exactly as in
+# do_backup: filter order decides which rule wins.
+RSYNC_CMD+=(--files-from="$FILES_FROM")
+
+# The Icedrive FUSE backend returns ENOSYS for chmod and EOPNOTSUPP for
+# utimensat on directories. rsync chmods every newly created file to its
+# source mode (0600 if that fails), so a first sync exits 23 with one
+# "failed to set permissions" line per file even though every file's data
+# and timestamp land correctly; a re-run of the same set is clean (rc=0).
+# --omit-dir-times (above) avoids the directory-time attempts entirely.
+# Filter the expected lines - on stderr, so merge 2>&1 into the pipe -
+# and let the verification dry-run below be the arbiter of success.
+OUT_FILTER='\.[df]\.\.t\.\.\.\.\.\.|failed to set permissions.*Function not implemented|failed to set times.*Operation not supported'
+
+START_TS=$(date +%s)
+echo "${RSYNC_CMD[*]} ${SRC}/ ${DST}/"
+"${RSYNC_CMD[@]}" "$SRC/" "$DST/" 2>&1 | stdbuf -oL grep -vE "$OUT_FILTER"
+rc=${PIPESTATUS[0]}
+(( rc == 23 )) && echo "NOTE: rsync rc=23 - chmod ENOSYS on the Icedrive mount (expected on a first sync; data still transfers, files land mode 0600)."
+
+if [[ -n $maildir_path && $DRY -eq 0 ]]; then
+    echo "Copying Maildir.tar.gz -> $DST/"
+    rsync -t --no-perms "$HOME/Maildir.tar.gz" "$DST/Maildir.tar.gz"; crc=$?
+    (( crc != 0 && crc != 23 )) && echo "WARNING: Maildir.tar.gz copy failed (rc=$crc)" >&2
+fi
+
+final_rc=$rc
+if [[ $SANITY -eq 1 && $DRY -eq 0 && ( $rc -eq 0 || $rc -eq 23 ) ]]; then
+    # Only verify a completed transfer; an interrupted run (rc 20 etc.)
+    # has nothing meaningful to verify and exits with its own rc below.
+    echo "Verify (dry-run):"
+    verify_cmd=("${RSYNC_CMD[@]}" --dry-run --no-progress)
+    "${verify_cmd[@]}" "$SRC/" "$DST/" 2>&1 | stdbuf -oL grep -vE "$OUT_FILTER"
+    vrc=${PIPESTATUS[0]}
+    if (( vrc == 0 )); then
+        echo "Verify OK: no differences."
+        final_rc=0
+    else
+        echo "WARNING: verify reported differences/errors (rc=$vrc)" >&2
+        final_rc=$vrc
+    fi
+elif (( rc == 23 )); then
+    # --no-sanity / --dry-run: can't verify, but rc=23 here is the known
+    # harmless chmod case once data has landed.
+    echo "NOTE: treating rc=23 as success (no verify run). Re-run without --no-sanity to confirm."
+    final_rc=0
+fi
+
+echo "Finished rc=$final_rc (raw rsync rc=$rc) in $(date -d@$(( $(date +%s) - START_TS )) -u +%H:%M:%S)"
+exit "$final_rc"
